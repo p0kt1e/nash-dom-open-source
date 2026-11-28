@@ -1,3 +1,4 @@
+import { notifyShoppingAdded } from './shopping-notifications';
 import { handleTelegramWebhook } from './telegram-webhook';
 import { authenticateTelegram } from './auth';
 
@@ -62,7 +63,7 @@ const validIntegrationToken = async (provided: string, configured: string | unde
 
 // Minimal, independently authorized write-only bridge for a private ChatGPT integration.
 // Existing Telegram authentication remains required for every other application endpoint.
-const addShoppingFromIntegration = async (request: Request, env: Env): Promise<Response> => {
+const addShoppingFromIntegration = async (request: Request, env: Env, ctx: ExecutionContext): Promise<Response> => {
   const authorization = request.headers.get('Authorization') || '';
   const match = /^Bearer ([A-Za-z0-9_\-]{32,256})$/.exec(authorization);
   if (!match || !await validIntegrationToken(match[1], env.CHATGPT_SHOPPING_TOKEN)) {
@@ -89,6 +90,7 @@ const addShoppingFromIntegration = async (request: Request, env: Env): Promise<R
     if (result.meta.changes) created.push(title);
     else existing.push(title);
   }
+  if (created.length) ctx.waitUntil(notifyShoppingAdded(env, created));
   return json({created,already_in_list:existing,total_requested:names.length});
 };
 
@@ -99,7 +101,7 @@ const monthOf = (v: string | null) => {
   return m;
 };
 
-async function route(req: Request, env: Env, path: string, url: URL): Promise<Response> {
+async function route(req: Request, env: Env, path: string, url: URL, ctx: ExecutionContext, userId: number): Promise<Response> {
   const db = env.DB, method = req.method;
   if (path === '/api/me' && method === 'GET') return json({ok: true});
   const itemKind = path.match(/^\/api\/items\/(tasks|shopping)$/);
@@ -109,6 +111,7 @@ async function route(req: Request, env: Env, path: string, url: URL): Promise<Re
     if (method === 'POST') {
       const b = await body(req), title = text(b.title,1,160,'title');
       const r = await run(db, 'INSERT INTO items(kind,title) VALUES(?,?)',kind,title);
+      if (kind === 'shopping') ctx.waitUntil(notifyShoppingAdded(env, [title], userId));
       return json({id:r.meta.last_row_id,kind,title,done:0});
     }
   }
@@ -239,7 +242,7 @@ async function route(req: Request, env: Env, path: string, url: URL): Promise<Re
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url=new URL(request.url), path=url.pathname;
     const origin=request.headers.get('origin');
     const allowedOrigin=env.FRONTEND_ORIGIN || '';
@@ -253,7 +256,7 @@ export default {
       if (path === '/api/telegram/webhook') return handleTelegramWebhook(request, env);
       if (path === '/api/integrations/shopping') {
         if (request.method !== 'POST') return json({error:'Method not allowed'}, 405);
-        const result = await addShoppingFromIntegration(request, env);
+        const result = await addShoppingFromIntegration(request, env, ctx);
         return new Response(result.body, {status:result.status, headers:{'Cache-Control':'no-store'}});
       }
       if (!path.startsWith('/api/')) return json({error:'Not found'},404);
@@ -265,7 +268,7 @@ export default {
         headers.set('Cache-Control','no-store');
         return new Response(r.body,{status:401,headers});
       }
-      const result=path==='/api/me' && request.method==='GET' ? json({id:user.id,first_name:user.first_name || '',username:user.username || ''}) : await route(request,env,path,url);
+      const result=path==='/api/me' && request.method==='GET' ? json({id:user.id,first_name:user.first_name || '',username:user.username || ''}) : await route(request,env,path,url,ctx,user.id);
       const headers=new Headers(result.headers);
       Object.entries(cors).forEach(([k,v])=>headers.set(k,v));
       headers.set('Cache-Control','no-store');
