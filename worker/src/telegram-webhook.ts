@@ -71,7 +71,7 @@ export async function handleTelegramWebhook(request: Request, env: Env): Promise
   let update: TelegramUpdate;
   try { update = JSON.parse(raw) as TelegramUpdate; }
   catch { return response(400); }
-  if (!Number.isSafeInteger(update.update_id) || (update.update_id as number) < 0) return response(400);
+  if (!update || typeof update !== 'object' || !Number.isSafeInteger(update.update_id) || (update.update_id as number) < 0) return response(400);
   const msg = update.message;
   if (!msg || msg.chat?.type !== 'private' || !Number.isSafeInteger(msg.from?.id)
     || msg.from?.id !== msg.chat?.id) return response(200);
