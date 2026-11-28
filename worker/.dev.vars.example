@@ -6,3 +6,7 @@ TELEGRAM_ALLOWED_IDS=123456789,987654321
 
 # Frontend URL (without trailing slash)
 FRONTEND_ORIGIN=http://localhost:5173
+
+# Optional: private ChatGPT shopping bridge token (random, at least 32 characters)
+# Never commit a real token; production value goes into Worker secrets.
+CHATGPT_SHOPPING_TOKEN=REPLACE_WITH_RANDOM_TOKEN_AT_LEAST_32_CHARS
