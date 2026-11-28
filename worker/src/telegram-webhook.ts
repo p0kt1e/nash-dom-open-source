@@ -1,3 +1,4 @@
+import { notifyShoppingAdded } from './shopping-notifications';
 import type { Env } from './index';
 
 type TelegramUpdate = {
@@ -131,5 +132,7 @@ export async function handleTelegramWebhook(request: Request, env: Env): Promise
     : 'ℹ️ Все эти товары уже есть в списке покупок.';
   if (duplicates.length) answer += '\n\nУже в списке: ' + duplicates.join(', ');
   await sendTelegram(env, msg.chat.id as number, answer);
+  // Sender already received confirmation. Notify other allowed family members only.
+  if (added.length) await notifyShoppingAdded(env, added, msg.from.id);
   return response(200);
 }
