@@ -5,6 +5,7 @@ export interface Env {
   TELEGRAM_BOT_TOKEN: string;
   TELEGRAM_ALLOWED_IDS: string;
   FRONTEND_ORIGIN?: string;
+  CHATGPT_SHOPPING_TOKEN?: string;
 }
 
 type Obj = Record<string, unknown>;
@@ -43,6 +44,52 @@ const body = async (req: Request): Promise<Obj> => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return fail(400, 'Ожидается объект');
   return value as Obj;
 };
+// Dedicated integration credential: never accept Telegram bot tokens here.
+const validIntegrationToken = async (provided: string, configured: string | undefined): Promise<boolean> => {
+  if (!configured || configured.length < 32 || !provided || provided.length !== configured.length) return false;
+  const enc = new TextEncoder();
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest('SHA-256', enc.encode(provided)),
+    crypto.subtle.digest('SHA-256', enc.encode(configured)),
+  ]);
+  const left = new Uint8Array(a), right = new Uint8Array(b);
+  let difference = 0;
+  for (let i = 0; i < left.length; i++) difference |= left[i] ^ right[i];
+  return difference === 0;
+};
+
+// Minimal, independently authorized write-only bridge for a private ChatGPT integration.
+// Existing Telegram authentication remains required for every other application endpoint.
+const addShoppingFromIntegration = async (request: Request, env: Env): Promise<Response> => {
+  const authorization = request.headers.get('Authorization') || '';
+  const match = /^Bearer ([A-Za-z0-9_\-]{32,256})$/.exec(authorization);
+  if (!match || !await validIntegrationToken(match[1], env.CHATGPT_SHOPPING_TOKEN)) {
+    return json({error: 'Unauthorized'}, 401);
+  }
+  const data = await body(request);
+  if (!Array.isArray(data.items) || data.items.length < 1 || data.items.length > 20) {
+    fail(400, 'Ожидается список из 1–20 товаров');
+  }
+  const names: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of data.items) {
+    const title = text(raw, 1, 160, 'item');
+    const key = title.toLocaleLowerCase('ru');
+    if (!seen.has(key)) { names.push(title); seen.add(key); }
+  }
+  const created: string[] = [], existing: string[] = [];
+  // Only reuse unfinished matching shopping items; completed purchases are not reopened.
+  for (const title of names) {
+    const result = await env.DB.prepare(`INSERT INTO items(kind,title,done)
+      SELECT 'shopping',?,0 WHERE NOT EXISTS
+      (SELECT 1 FROM items WHERE kind='shopping' AND done=0 AND title=? COLLATE NOCASE)`)
+      .bind(title, title).run();
+    if (result.meta.changes) created.push(title);
+    else existing.push(title);
+  }
+  return json({created,already_in_list:existing,total_requested:names.length});
+};
+
 const idOf = (s: string) => /^\d+$/.test(s) && Number.isSafeInteger(Number(s)) && Number(s) > 0 ? Number(s) : fail(400, 'Некорректный ID');
 const monthOf = (v: string | null) => {
   const m = v ?? today().slice(0,7);
@@ -200,6 +247,11 @@ export default {
       if (path==='/api/health' && request.method==='GET') {
         await env.DB.prepare('SELECT 1').first();
         return json({status:'ok',service:'nash-dom-api',database:'connected'});
+      }
+      if (path === '/api/integrations/shopping') {
+        if (request.method !== 'POST') return json({error:'Method not allowed'}, 405);
+        const result = await addShoppingFromIntegration(request, env);
+        return new Response(result.body, {status:result.status, headers:{'Cache-Control':'no-store'}});
       }
       if (!path.startsWith('/api/')) return json({error:'Not found'},404);
       const user=await authenticateTelegram(request.headers.get('X-Telegram-Init-Data') || '',env);
