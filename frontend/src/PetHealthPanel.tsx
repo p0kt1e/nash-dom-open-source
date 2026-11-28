@@ -10,9 +10,9 @@ export type PetHealth = {
 };
 
 const procedures: { kind: PetHealth['kind']; title: string }[] = [
-  { kind: 'vaccination', title: '💉 Прививка' },
-  { kind: 'deworming', title: '💊 От глистов' },
-  { kind: 'parasites', title: '🐾 От блох и клещей' },
+  { kind: 'vaccination', title: 'Прививка' },
+  { kind: 'deworming', title: 'От глистов' },
+  { kind: 'parasites', title: 'От блох и клещей' },
 ];
 
 const readableDate = (iso: string | null | undefined) =>
@@ -103,11 +103,11 @@ export default function PetHealthPanel({
 }) {
   return (
     <section className="card">
-      <h2>💗 Прививки и обработки</h2>
-      <p className="muted">Укажи последнюю дату и, если известна, следующую по рекомендации ветеринара. Бот напомнит за 7 и за 1 день, а также в день процедуры.</p>
+      <h2>Прививки и обработки</h2>
+      <p className="muted">Сохраняй даты процедур. Напоминания придут за 7 дней, за день и в назначенную дату.</p>
       {pets.map(pet => (
         <div className="pet-health-group" key={pet.id}>
-          <h3>🐾 {pet.name}</h3>
+          <h3>{pet.name}</h3>
           {procedures.map(({ kind, title }) => (
             <Procedure key={kind} pet={pet} kind={kind} title={title}
               entry={entries.find(e => e.pet_id === pet.id && e.kind === kind)}
