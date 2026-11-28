@@ -6,7 +6,6 @@ CREATE TABLE IF NOT EXISTS pet_health (
   kind TEXT NOT NULL CHECK(kind IN ('vaccination','deworming','parasites')),
   last_done_on TEXT NOT NULL,
   next_due_on TEXT,
-  notes TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE(pet_id, kind)
 );
