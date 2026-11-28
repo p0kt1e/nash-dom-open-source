@@ -201,7 +201,7 @@ async function route(req: Request, env: Env, path: string, url: URL, ctx: Execut
   }
   if (path === '/api/pet-health') {
     if (method === 'GET') return json(await rows(db,
-      `SELECT id, pet_id, kind, last_done_on, next_due_on, notes
+      `SELECT id, pet_id, kind, last_done_on, next_due_on
        FROM pet_health ORDER BY pet_id, kind`));
     if (method === 'PUT') {
       const b = await body(req);
@@ -209,16 +209,15 @@ async function route(req: Request, env: Env, path: string, url: URL, ctx: Execut
       const kind = oneOf(b.kind, ['vaccination','deworming','parasites'], 'kind');
       const lastDone = isoDate(b.last_done_on);
       const nextDue = b.next_due_on == null || b.next_due_on === '' ? null : isoDate(b.next_due_on);
-      const notes = optionalText(b.notes, 300, 'notes');
       if (nextDue && nextDue < lastDone) fail(400, 'Следующая дата должна быть не раньше последней процедуры');
       if (lastDone > today()) fail(400, 'Дата последней процедуры не может быть в будущем');
       await exists(db, 'pets', petId);
-      await run(db, `INSERT INTO pet_health(pet_id,kind,last_done_on,next_due_on,notes)
-        VALUES(?,?,?,?,?)
+      await run(db, `INSERT INTO pet_health(pet_id,kind,last_done_on,next_due_on)
+        VALUES(?,?,?,?)
         ON CONFLICT(pet_id,kind) DO UPDATE SET
         last_done_on=excluded.last_done_on,next_due_on=excluded.next_due_on,
-        notes=excluded.notes,updated_at=CURRENT_TIMESTAMP`,
-        petId, kind, lastDone, nextDue, notes);
+        updated_at=CURRENT_TIMESTAMP`,
+        petId, kind, lastDone, nextDue);
       return json({ok:true});
     }
   }
