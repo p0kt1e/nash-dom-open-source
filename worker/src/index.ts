@@ -1,3 +1,4 @@
+import { handleTelegramWebhook } from './telegram-webhook';
 import { authenticateTelegram } from './auth';
 
 export interface Env {
@@ -6,6 +7,7 @@ export interface Env {
   TELEGRAM_ALLOWED_IDS: string;
   FRONTEND_ORIGIN?: string;
   CHATGPT_SHOPPING_TOKEN?: string;
+  TELEGRAM_WEBHOOK_SECRET?: string;
 }
 
 type Obj = Record<string, unknown>;
@@ -248,6 +250,7 @@ export default {
         await env.DB.prepare('SELECT 1').first();
         return json({status:'ok',service:'nash-dom-api',database:'connected'});
       }
+      if (path === '/api/telegram/webhook') return handleTelegramWebhook(request, env);
       if (path === '/api/integrations/shopping') {
         if (request.method !== 'POST') return json({error:'Method not allowed'}, 405);
         const result = await addShoppingFromIntegration(request, env);
