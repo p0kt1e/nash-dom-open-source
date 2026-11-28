@@ -19,7 +19,7 @@ const apiBaseUrl = configuredApiUrl || 'https://nash-dom-api.polinaeliseeva4.wor
 async function api(path:string,method='GET',data?:unknown){const r=await fetch(`${apiBaseUrl.replace(/\/+$/, '')}/api/${path}`,{method,headers:{'Content-Type':'application/json','X-Telegram-Init-Data':window.Telegram?.WebApp?.initData || ''},body:data===undefined?undefined:JSON.stringify(data)});if(!r.ok){let detail='Ошибка запроса';try{const v=await r.json();detail=typeof v.detail==='string'?v.detail:JSON.stringify(v.detail)}catch{}throw Error(detail)}return r.json()}
 const money=(n:number)=>new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',maximumFractionDigits:0}).format(n||0);
 export default function App(){
- const[tab,setTab]=useState<Tab>('home');const[items,setItems]=useState<Record<string,AnyRow[]>>({tasks:[],shopping:[]});
+ const[tab,setTab]=useState<Tab>(new URLSearchParams(window.location.search).get('tab')==='tasks'?'tasks':'home');const[items,setItems]=useState<Record<string,AnyRow[]>>({tasks:[],shopping:[]});
  const[stock,setStock]=useState<AnyRow[]>([]),[pets,setPets]=useState<PetRow[]>([]),[expenses,setExpenses]=useState<AnyRow[]>([]),[budgets,setBudgets]=useState<AnyRow[]>([]),[analytics,setAnalytics]=useState<AnyRow>({spending:[],consumption:[],total:0});const[menu,setMenu]=useState<AnyRow[]>([]);
  const[petHealth,setPetHealth]=useState<PetHealth[]>([]);
  const[members,setMembers]=useState<FamilyMember[]>([]);

@@ -1,5 +1,5 @@
 import { sendPetHealthReminders } from './pet-health-reminders';
-import { sendTaskReminders } from './task-reminders';
+import { sendTaskReminders, notifyTaskAssigned } from './task-reminders';
 import { notifyShoppingAdded } from './shopping-notifications';
 import { handleTelegramWebhook } from './telegram-webhook';
 import { authenticateTelegram } from './auth';
@@ -114,7 +114,18 @@ async function route(req: Request, env: Env, path: string, url: URL, ctx: Execut
     const allowed=(env.TELEGRAM_ALLOWED_IDS || '').split(',').map(s=>s.trim()).filter(s=>/^\d+$/.test(s));
     const members=await rows<{telegram_id:number;display_name:string}>(db,'SELECT telegram_id,display_name FROM family_members');
     const names=new Map(members.map(m=>[String(m.telegram_id),m.display_name]));
-    return json(allowed.map((id,index)=>({id:Number(id),name:names.get(id)||`Член семьи ${index+1}`})));
+    return json(allowed.map(id=>({id:Number(id),name:names.get(id)||`Участник ···${id.slice(-4)}`})));
+  }
+  const familyMemberId = path.match(/^\/api\/family-members\/(\d+)$/);
+  if(familyMemberId && method==='PATCH') {
+    const id=idOf(familyMemberId[1]);
+    if(!(env.TELEGRAM_ALLOWED_IDS||'').split(',').map(x=>x.trim()).includes(String(id)))fail(404,'Участник не найден');
+    const b=await body(req);
+    if(Object.keys(b).length!==1 || !('name' in b))fail(400,'Ожидается имя');
+    const name=text(b.name,1,80,'name');
+    await db.prepare(`INSERT INTO family_members(telegram_id,display_name) VALUES(?,?)
+       ON CONFLICT(telegram_id) DO UPDATE SET display_name=excluded.display_name,updated_at=CURRENT_TIMESTAMP`).bind(id,name).run();
+    return json({ok:true});
   }
   const itemKind = path.match(/^\/api\/items\/(tasks|shopping)$/);
   if (itemKind) {
@@ -134,6 +145,7 @@ async function route(req: Request, env: Env, path: string, url: URL, ctx: Execut
       const due=b.due_on==null||b.due_on===''?null:isoDate(b.due_on);
       const important=b.important===true?1:b.important===false||b.important==null?0:fail(400,'Некорректное поле: important');
       const r = await run(db,'INSERT INTO items(kind,title,assigned_to,due_on,important) VALUES(?,?,?,?,?)',kind,title,assigned,due,important);
+      if(assigned!==null && assigned!==userId) ctx.waitUntil(notifyTaskAssigned(env,assigned,title,Number(r.meta.last_row_id)));
       return json({id:r.meta.last_row_id,kind,title,assigned_to:assigned,due_on:due,important,done:0});
     }
   }
@@ -142,7 +154,7 @@ async function route(req: Request, env: Env, path: string, url: URL, ctx: Execut
     const id = idOf(itemId[1]);
     if (method === 'PATCH') {
       const b = await body(req);
-      const current = await first<{id:number;kind:string;done:number}>(db,'SELECT id,kind,done FROM items WHERE id=?',id);
+      const current = await first<{id:number;kind:string;done:number;title:string;assigned_to:number|null}>(db,'SELECT id,kind,done,title,assigned_to FROM items WHERE id=?',id);
       if(!current)fail(404,'Не найдено');
       if(current.kind==='tasks') {
         const allowedFields=['done','assigned_to','due_on','important','snoozed_until'];
@@ -164,6 +176,8 @@ async function route(req: Request, env: Env, path: string, url: URL, ctx: Execut
           'due_on' in b?1:0,due??null,
           'important' in b?(b.important?1:0):null,
           'snoozed_until' in b?1:0,snooze??null,id);
+        if(assigned!==undefined && assigned!==null && assigned!==current.assigned_to && assigned!==userId && !current.done)
+          ctx.waitUntil(notifyTaskAssigned(env,assigned,current.title,id));
         return json({ok:true});
       }
       if(typeof b.done!=='boolean')fail(400,'Некорректное поле: done');
@@ -352,8 +366,7 @@ export default {
         return new Response(r.body,{status:401,headers});
       }
       if (path==='/api/family-members' && request.method==='GET') {
-        await env.DB.prepare(`INSERT INTO family_members(telegram_id,display_name) VALUES(?,?)
-          ON CONFLICT(telegram_id) DO UPDATE SET display_name=excluded.display_name,updated_at=CURRENT_TIMESTAMP`)
+        await env.DB.prepare(`INSERT OR IGNORE INTO family_members(telegram_id,display_name) VALUES(?,?)`)
           .bind(user.id,(user.first_name||user.username||'Участник').slice(0,80)).run();
       }
       const result=path==='/api/me' && request.method==='GET' ? json({id:user.id,first_name:user.first_name || '',username:user.username || ''}) : await route(request,env,path,url,ctx,user.id);

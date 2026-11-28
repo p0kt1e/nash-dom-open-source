@@ -9,6 +9,8 @@ export default function TasksPage({entries,members,act}:Props){
   const [due,setDue]=useState('');
   const [important,setImportant]=useState(false);
   const [editId,setEditId]=useState<number|null>(null);
+  const [renameId,setRenameId]=useState<number|null>(null);
+  const [renameValue,setRenameValue]=useState('');
   const [draft,setDraft]=useState({assigned_to:'',due_on:'',important:false});
   async function add(e:FormEvent){e.preventDefault();if(!title.trim())return;
     await act('items/tasks','POST',{title:title.trim(),assigned_to:assigned?Number(assigned):null,due_on:due||null,important});
@@ -27,6 +29,15 @@ export default function TasksPage({entries,members,act}:Props){
       <label className="task-priority"><input type="checkbox" checked={important} onChange={e=>setImportant(e.target.checked)}/> Важное — напоминать исполнителю ежедневно</label>
       <button type="submit">Добавить дело</button>
     </form>
+    {members.length>0&&<details className="task-family-names"><summary>Имена участников семьи</summary>
+      <p className="muted">Если имя не подтянулось из Telegram, его можно задать вручную.</p>
+      {members.map(member=><div key={member.id} className="task-entry-main"><span>{member.name}</span>
+        {renameId===member.id ? <form className="task-actions" onSubmit={async e=>{e.preventDefault();if(!renameValue.trim())return;await act('family-members/'+member.id,'PATCH',{name:renameValue.trim()});setRenameId(null);}}>
+          <input required maxLength={80} aria-label="Имя участника" value={renameValue} onChange={e=>setRenameValue(e.target.value)}/><button type="submit">Сохранить</button>
+          <button type="button" className="task-secondary" onClick={()=>setRenameId(null)}>Отмена</button>
+        </form> : <button type="button" className="task-secondary" onClick={()=>{setRenameId(member.id);setRenameValue(member.name.startsWith('Участник ···')?'':member.name);}}>Изменить имя</button>}
+      </div>)}
+    </details>}
     <h3>В работе · {active.length}</h3>
     {!active.length&&<p className="muted">Пока нет активных дел</p>}
     {active.map(task=><div className="task-entry" key={task.id}>
