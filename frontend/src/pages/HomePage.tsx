@@ -1,0 +1,8 @@
+import type { AnyRow, Tab } from '../types';
+import { categories } from '../types';
+const money=(n:number)=>new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',maximumFractionDigits:0}).format(n||0);
+export default function HomePage({menu,today,stock,tasks,analytics,onNavigate}:{menu:AnyRow[];today:string;stock:AnyRow[];tasks:AnyRow[];analytics:AnyRow;onNavigate:(tab:Tab)=>void}){
+return <>
+<section className="card"><h2>Меню на сегодня</h2>{menu.filter(x=>x.day===today).length?menu.filter(x=>x.day===today).map(x=><div className="meal" key={x.meal}><small>{x.meal}</small><strong>{x.title}</strong></div>):<p className="muted">На сегодня меню ещё не заполнено</p>}<button className="outline" onClick={()=>onNavigate('food')}>Открыть меню</button></section><section className="card"><h2>Запасы дома</h2>{stock.length?stock.map(x=><div className="item" key={x.id}><span>{x.name}<small className="muted"> · {categories[x.category]}</small></span><b className={x.low?'stock-low':'stock-ok'}>{x.quantity} {x.unit}{x.low?' ⚠️':''}</b></div>):<p className="muted">Запасы пока не добавлены</p>}<div className="actions"><button className="outline" onClick={()=>onNavigate('food')}>Продукты</button><button className="outline" onClick={()=>onNavigate('food')}>Для кошек</button></div></section><section className="card"><h2>Домашние дела</h2><p>{tasks.filter(x=>x.done).length} из {tasks.length} выполнено</p><button className="outline" onClick={()=>onNavigate('tasks')}>Открыть дела</button></section><section className="card"><h2>Расходы за месяц</h2><strong className="big">{money(analytics.total)}</strong><button className="outline" onClick={()=>onNavigate('finance')}>Аналитика</button></section>
+</>;
+}

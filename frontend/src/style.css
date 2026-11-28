@@ -210,3 +210,16 @@ nav button.active { color: var(--ink); border-color: var(--accent); font-weight:
   nav button span { font-size: 16px; }
   form:not(.stack) { flex-wrap: wrap; }
 }
+
+/* V2 — базовые компоненты. Остальные экраны обновляются в следующих PR. */
+:root { --ink:#302b2b; --muted:#827770; --line:#eadddc; --accent:#aa7582; background:#f9f6f3; color:var(--ink); }
+h1,h2,h3 { font-family: Georgia, 'Times New Roman', serif; }
+button,form input,.stack input,.stack select,.stack textarea,.pet textarea,select { border-radius:11px; }
+button { min-height:44px; }
+nav { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); align-items:center; }
+nav button { min-width:0; min-height:54px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; padding:7px 2px; }
+nav button span { display:block; font-size:10px; line-height:1.2; margin:0; }
+nav button.active { color:var(--accent); }
+.toast { position:fixed; z-index:30; left:50%; bottom:calc(90px + env(safe-area-inset-bottom,0px)); transform:translateX(-50%); width:max-content; max-width:calc(100% - 36px); padding:11px 19px; border-radius:11px; background:#302b2b; color:#fff; font-size:13px; box-shadow:0 7px 24px #302b2b20; animation:toast-in .22s ease-out both; cursor:pointer; }
+@keyframes toast-in { from{opacity:0;transform:translate(-50%,9px)} to{opacity:1;transform:translate(-50%,0)} }
+@media(prefers-reduced-motion:reduce) { .toast { animation:none; } button { transition:none; } }
