@@ -31,7 +31,7 @@ const HELP = '🏡 Напиши: «Добавь в покупки гель дл�
 export function parseShoppingMessage(message: string): string[] | null {
   const trimmed = message.trim();
   // Ignore unknown messages rather than silently adding them to purchases.
-  const matched = trimmed.match(/^(?:\/buy(?:@\w+)?|добавь(?:те)?\s+(?:мне\s+)?(?:в\s+(?:список\s+)?покупок\s+)?|в\s+покупки\s+)([\s\S]*)$/i);
+  const matched = trimmed.match(/^(?:\/buy(?:@\w+)?|добавь(?:те)?\s+(?:мне\s+)?(?:в\s+(?:список\s+покупок|покупки)\s+)?|в\s+покупки\s+)([\s\S]*)$/i);
   if (!matched) return null;
   const rest = matched[1].replace(/^[:\s]+/, '').trim();
   if (!rest || rest.length > 1800) return [];
