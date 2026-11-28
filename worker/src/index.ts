@@ -1,3 +1,4 @@
+import { sendPetHealthReminders } from './pet-health-reminders';
 import { notifyShoppingAdded } from './shopping-notifications';
 import { handleTelegramWebhook } from './telegram-webhook';
 import { authenticateTelegram } from './auth';
@@ -198,6 +199,29 @@ async function route(req: Request, env: Env, path: string, url: URL, ctx: Execut
     ]);
     return json({month,spending,budgets,consumption,total:Math.round(spending.reduce((s,x)=>s+x.total,0)*100)/100});
   }
+  if (path === '/api/pet-health') {
+    if (method === 'GET') return json(await rows(db,
+      `SELECT id, pet_id, kind, last_done_on, next_due_on, notes
+       FROM pet_health ORDER BY pet_id, kind`));
+    if (method === 'PUT') {
+      const b = await body(req);
+      const petId = integer(b.pet_id, 1, Number.MAX_SAFE_INTEGER, 'pet_id');
+      const kind = oneOf(b.kind, ['vaccination','deworming','parasites'], 'kind');
+      const lastDone = isoDate(b.last_done_on);
+      const nextDue = b.next_due_on == null || b.next_due_on === '' ? null : isoDate(b.next_due_on);
+      const notes = optionalText(b.notes, 300, 'notes');
+      if (nextDue && nextDue < lastDone) fail(400, 'Следующая дата должна быть не раньше последней процедуры');
+      if (lastDone > today()) fail(400, 'Дата последней процедуры не может быть в будущем');
+      await exists(db, 'pets', petId);
+      await run(db, `INSERT INTO pet_health(pet_id,kind,last_done_on,next_due_on,notes)
+        VALUES(?,?,?,?,?)
+        ON CONFLICT(pet_id,kind) DO UPDATE SET
+        last_done_on=excluded.last_done_on,next_due_on=excluded.next_due_on,
+        notes=excluded.notes,updated_at=CURRENT_TIMESTAMP`,
+        petId, kind, lastDone, nextDue, notes);
+      return json({ok:true});
+    }
+  }
   if (path === '/api/pets' && method === 'GET') return json(await rows(db,'SELECT * FROM pets ORDER BY id'));
   const petId=path.match(/^\/api\/pets\/(\d+)$/);
   if (petId && method === 'PATCH') {
@@ -242,6 +266,9 @@ async function route(req: Request, env: Env, path: string, url: URL, ctx: Execut
 }
 
 export default {
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(sendPetHealthReminders(env));
+  },
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url=new URL(request.url), path=url.pathname;
     const origin=request.headers.get('origin');
