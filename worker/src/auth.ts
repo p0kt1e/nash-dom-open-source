@@ -1,6 +1,7 @@
 export interface Env {
   DB: D1Database;
   TELEGRAM_BOT_TOKEN: string;
+  TELEGRAM_TEST_BOT_TOKEN?: string;
   TELEGRAM_ALLOWED_IDS: string;
 }
 
@@ -63,24 +64,25 @@ export async function authenticateTelegram(
     ["sign"]
   );
 
-  const secret = await hmac(secretKey, env.TELEGRAM_BOT_TOKEN);
-
-  const tokenKey = await crypto.subtle.importKey(
-    "raw",
-    secret,
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"]
+  // Authenticate Mini Apps launched from either the main bot or the existing test bot.
+  // Both must still pass the same TELEGRAM_ALLOWED_IDS allowlist.
+  const tokens = [env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_TEST_BOT_TOKEN].filter(
+    (token): token is string => typeof token === 'string' && token.length > 0
   );
-
-  const calculatedHash = hex(await hmac(tokenKey, dataCheckString));
-
-  let difference = 0;
-  for (let i = 0; i < calculatedHash.length; i++) {
-    difference |= calculatedHash.charCodeAt(i) ^ receivedHash.toLowerCase().charCodeAt(i);
+  let validSignature = false;
+  for (const token of tokens) {
+    const secret = await hmac(secretKey, token);
+    const tokenKey = await crypto.subtle.importKey(
+      "raw", secret, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
+    );
+    const calculatedHash = hex(await hmac(tokenKey, dataCheckString));
+    let difference = 0;
+    for (let i = 0; i < calculatedHash.length; i++) {
+      difference |= calculatedHash.charCodeAt(i) ^ receivedHash.toLowerCase().charCodeAt(i);
+    }
+    validSignature = validSignature || difference === 0;
   }
-
-  if (difference !== 0) return null;
+  if (!validSignature) return null;
 
   try {
     const user = JSON.parse(params.get("user") || "null") as TelegramUser | null;

@@ -6,6 +6,7 @@ import { authenticateTelegram } from './auth';
 export interface Env {
   DB: D1Database;
   TELEGRAM_BOT_TOKEN: string;
+  TELEGRAM_TEST_BOT_TOKEN?: string;
   TELEGRAM_ALLOWED_IDS: string;
   FRONTEND_ORIGIN?: string;
   CHATGPT_SHOPPING_TOKEN?: string;
@@ -293,7 +294,7 @@ export default {
     const url=new URL(request.url), path=url.pathname;
     const origin=request.headers.get('origin');
     const allowedOrigin=env.FRONTEND_ORIGIN || '';
-    const cors=origin && allowedOrigin && origin === allowedOrigin ? {'Access-Control-Allow-Origin':origin,'Vary':'Origin','Access-Control-Allow-Headers':'Content-Type, X-Telegram-Init-Data','Access-Control-Allow-Methods':'GET,POST,PUT,PATCH,DELETE,OPTIONS'} : {};
+    const cors=origin && (origin === allowedOrigin || origin === 'https://feature-v2-shopping.nash-dom-b3l.pages.dev') ? {'Access-Control-Allow-Origin':origin,'Vary':'Origin','Access-Control-Allow-Headers':'Content-Type, X-Telegram-Init-Data','Access-Control-Allow-Methods':'GET,POST,PUT,PATCH,DELETE,OPTIONS'} : {};
     if (request.method==='OPTIONS') return new Response(null,{status:204,headers:cors});
     try {
       if (path==='/api/health' && request.method==='GET') {
