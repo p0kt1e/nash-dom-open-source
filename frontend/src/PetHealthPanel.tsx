@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 
 type Pet = { id: number; name: string };
 export type PetHealth = {
@@ -43,7 +43,7 @@ function Procedure({
     }
   }, [entry?.last_done_on, entry?.next_due_on, editing]);
 
-  async function submit(e: React.FormEvent) {
+  async function submit(e: FormEvent) {
     e.preventDefault();
     if (!last || (next && next < last)) return;
     setSaving(true);
