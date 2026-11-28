@@ -109,8 +109,8 @@ export async function handleTelegramWebhook(request: Request, env: Env): Promise
   }
 
   const statements = (items || []).map(title =>
-    env.DB.prepare(`INSERT INTO items(kind,title,done)
-      SELECT 'shopping', ?, 0 WHERE NOT EXISTS
+    env.DB.prepare(`INSERT INTO items(kind,title,done,created_at)
+      SELECT 'shopping', ?, 0, CURRENT_TIMESTAMP WHERE NOT EXISTS
       (SELECT 1 FROM items WHERE kind = 'shopping' AND done = 0 AND lower(title) = lower(?))`)
       .bind(title, title)
   );

@@ -84,8 +84,8 @@ const addShoppingFromIntegration = async (request: Request, env: Env, ctx: Execu
   const created: string[] = [], existing: string[] = [];
   // Only reuse unfinished matching shopping items; completed purchases are not reopened.
   for (const title of names) {
-    const result = await env.DB.prepare(`INSERT INTO items(kind,title,done)
-      SELECT 'shopping',?,0 WHERE NOT EXISTS
+    const result = await env.DB.prepare(`INSERT INTO items(kind,title,done,created_at)
+      SELECT 'shopping',?,0,CURRENT_TIMESTAMP WHERE NOT EXISTS
       (SELECT 1 FROM items WHERE kind='shopping' AND done=0 AND title=? COLLATE NOCASE)`)
       .bind(title, title).run();
     if (result.meta.changes) created.push(title);
@@ -105,14 +105,22 @@ const monthOf = (v: string | null) => {
 async function route(req: Request, env: Env, path: string, url: URL, ctx: ExecutionContext, userId: number): Promise<Response> {
   const db = env.DB, method = req.method;
   if (path === '/api/me' && method === 'GET') return json({ok: true});
+  if (path === '/api/items/shopping/history' && method === 'GET') {
+    return json(await rows(db, 'SELECT * FROM shopping_history ORDER BY id DESC LIMIT 500'));
+  }
   const itemKind = path.match(/^\/api\/items\/(tasks|shopping)$/);
   if (itemKind) {
     const kind = itemKind[1];
     if (method === 'GET') return json(await rows(db, 'SELECT * FROM items WHERE kind=? ORDER BY id DESC', kind));
     if (method === 'POST') {
       const b = await body(req), title = text(b.title,1,160,'title');
+      if (kind === 'shopping') {
+        const quantity = optionalText(b.quantity, 32, 'quantity').trim();
+        const r = await run(db, "INSERT INTO items(kind,title,quantity,created_at) VALUES(?,?,?,CURRENT_TIMESTAMP)", kind, title, quantity);
+        ctx.waitUntil(notifyShoppingAdded(env, [title], userId));
+        return json({id:r.meta.last_row_id,kind,title,quantity,done:0});
+      }
       const r = await run(db, 'INSERT INTO items(kind,title) VALUES(?,?)',kind,title);
-      if (kind === 'shopping') ctx.waitUntil(notifyShoppingAdded(env, [title], userId));
       return json({id:r.meta.last_row_id,kind,title,done:0});
     }
   }
@@ -122,8 +130,21 @@ async function route(req: Request, env: Env, path: string, url: URL, ctx: Execut
     if (method === 'PATCH') {
       const b = await body(req);
       if (typeof b.done !== 'boolean') fail(400,'Некорректное поле: done');
-      const r = await run(db,'UPDATE items SET done=? WHERE id=?',b.done ? 1:0,id);
-      if (!r.meta.changes) fail(404,'Не найдено');
+      const current = await first<{id:number; kind:string; done:number}>(db, 'SELECT id,kind,done FROM items WHERE id=?', id);
+      if (!current) fail(404,'Не найдено');
+      if (current.done === (b.done ? 1 : 0)) return json({ok:true,unchanged:true});
+      if (current.kind === 'shopping') {
+        const next = b.done ? 1 : 0;
+        const action = b.done ? 'purchased' : 'restored';
+        await db.batch([
+          db.prepare(`UPDATE items SET done=?, completed_at=CASE WHEN ?=1 THEN CURRENT_TIMESTAMP ELSE NULL END
+            WHERE id=? AND kind='shopping' AND done<>?`).bind(next,next,id,next),
+          db.prepare(`INSERT INTO shopping_history(item_id,title,quantity,action)
+            SELECT id,title,quantity,? FROM items WHERE id=? AND kind='shopping' AND done=? AND changes()>0`).bind(action,id,next),
+        ]);
+        return json({ok:true});
+      }
+      await run(db,'UPDATE items SET done=? WHERE id=?',b.done ? 1:0,id);
       return json({ok:true});
     }
     if (method === 'DELETE') { await run(db,'DELETE FROM items WHERE id=?',id); return json({ok:true}); }
