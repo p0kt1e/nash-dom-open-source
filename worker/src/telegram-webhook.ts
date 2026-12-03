@@ -3,6 +3,12 @@ import type { Env } from './index';
 
 type TelegramUpdate = {
   update_id?: number;
+  callback_query?: {
+    id: string;
+    data?: string;
+    from?: {id?:number};
+    message?: {chat?:{id?:number;type?:string};message_id?:number};
+  };
   message?: {
     message_id?: number;
     text?: string;
@@ -73,6 +79,40 @@ export async function handleTelegramWebhook(request: Request, env: Env): Promise
   try { update = JSON.parse(raw) as TelegramUpdate; }
   catch { return response(400); }
   if (!update || typeof update !== 'object' || !Number.isSafeInteger(update.update_id) || (update.update_id as number) < 0) return response(400);
+  if(update.callback_query) {
+    const cb=update.callback_query;
+    const recipient=cb.from?.id;
+    const allowed=(env.TELEGRAM_ALLOWED_IDS||'').split(',').map(x=>x.trim());
+    const match=/^task:(done|tomorrow):(\d{1,12})$/.exec(cb.data||'');
+    let answer='Действие недоступно';
+    if(match && recipient && cb.message?.chat?.type==='private' && cb.message.chat.id===recipient
+      && allowed.includes(String(recipient))) {
+      const id=Number(match[2]);
+      const task=await env.DB.prepare(`SELECT id,done,assigned_to FROM items WHERE id=? AND kind='tasks'`).bind(id).first<{id:number;done:number;assigned_to:number|null}>();
+      if(task && task.assigned_to===recipient) {
+        if(match[1]==='done') {
+          await env.DB.prepare(`UPDATE items SET done=1 WHERE id=? AND kind='tasks' AND assigned_to=?`).bind(id,recipient).run();
+          answer='✅ Дело выполнено';
+        } else if(!task.done) {
+          const date=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+          const tomorrow=new Date(Date.parse(date+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+          await env.DB.prepare(`UPDATE items SET snoozed_until=? WHERE id=? AND kind='tasks' AND assigned_to=?`).bind(tomorrow,id,recipient).run();
+          answer='⏰ Отложено до завтра';
+        } else answer='Уже выполнено';
+        if(cb.message?.message_id && cb.message.chat?.id) {
+          // Remove actions from the processed message, avoiding accidental duplicate taps.
+          await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/editMessageReplyMarkup`,{
+            method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({chat_id:recipient,message_id:cb.message.message_id,reply_markup:{inline_keyboard:[]}})
+          }).catch(()=>{});
+        }
+      }
+    }
+    await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/answerCallbackQuery`,{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({callback_query_id:cb.id,text:answer})
+    });
+    return response(200);
+  }
   const msg = update.message;
   if (!msg || msg.chat?.type !== 'private' || !Number.isSafeInteger(msg.from?.id)
     || msg.from?.id !== msg.chat?.id) return response(200);
@@ -109,8 +149,8 @@ export async function handleTelegramWebhook(request: Request, env: Env): Promise
   }
 
   const statements = (items || []).map(title =>
-    env.DB.prepare(`INSERT INTO items(kind,title,done)
-      SELECT 'shopping', ?, 0 WHERE NOT EXISTS
+    env.DB.prepare(`INSERT INTO items(kind,title,done,created_at)
+      SELECT 'shopping', ?, 0, CURRENT_TIMESTAMP WHERE NOT EXISTS
       (SELECT 1 FROM items WHERE kind = 'shopping' AND done = 0 AND lower(title) = lower(?))`)
       .bind(title, title)
   );

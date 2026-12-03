@@ -1,0 +1,5 @@
+import type { AnyRow } from '../types';
+import type { Dispatch, SetStateAction } from 'react';
+export default function ItemList({kind,entries,value,setValue,act}:{kind:'tasks'|'shopping';entries:AnyRow[];value:string;setValue:Dispatch<SetStateAction<string>>;act:(path:string,method:string,data?:unknown)=>Promise<void>}){
+return <section className="card"><h2>{kind==='tasks'?'Наши дела':'Список покупок'}</h2><form onSubmit={e=>{e.preventDefault();if(value.trim()){act('items/'+kind,'POST',{title:value.trim()});setValue('')}}}><input value={value} onChange={e=>setValue(e.target.value)} placeholder={kind==='tasks'?'Новое дело':'Что купить?'} required/><button>Добавить</button></form>{entries.map(x=><div className="item" key={x.id}><input type="checkbox" checked={!!x.done} onChange={()=>act('items/'+x.id,'PATCH',{done:!x.done})}/><span className={x.done?'done':''}>{x.title}</span><button className="delete" onClick={()=>act('items/'+x.id,'DELETE')}>×</button></div>)}{!entries.length&&<p className="muted">Пока ничего нет</p>}</section>;
+}
