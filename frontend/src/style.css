@@ -268,3 +268,26 @@ nav button.active { color:var(--accent); }
 .shopping-history-row small { margin-top:4px; font-size:12px; color:var(--muted); }
 @media(min-width:430px){.shopping-add {grid-template-columns:minmax(0,1fr) 120px auto;} .shopping-add button{grid-column:auto;}}
 @media(prefers-reduced-motion:no-preference) {.shopping-item--done strong {transition:color .18s ease,opacity .18s ease;}}
+
+/* Task assignments · v2 */
+.task-page h3{margin:26px 0 10px;font-size:18px}
+.task-form{display:grid;gap:12px;margin:18px 0 26px}
+.task-form>input{width:100%}
+.task-fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.task-fields label{font-size:12px;color:var(--muted);display:grid;gap:6px}
+.task-fields select,.task-fields input{width:100%;min-width:0;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:10px;background:#fff;color:var(--text)}
+.task-priority{display:flex;align-items:center;gap:9px;font-size:13px;line-height:1.45}
+.task-priority input{width:18px;height:18px;accent-color:var(--accent)}
+.task-entry{padding:14px 0;border-bottom:1px solid var(--line)}
+.task-entry-main{display:flex;gap:12px;align-items:center}
+.task-entry-main>input{width:20px;height:20px;accent-color:var(--accent);flex-shrink:0}
+.task-entry-body{flex:1;min-width:0}
+.task-entry-body strong,.task-entry-body small{display:block;overflow-wrap:anywhere}
+.task-entry-body small{color:var(--muted);margin-top:5px;font-size:12px}
+.task-secondary{background:transparent;color:var(--muted);border:0;padding:9px 8px;font-size:12px;min-height:44px}
+.task-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.task-edit{margin:14px 0;padding:14px;border-radius:12px;border:1px solid var(--line);display:grid;gap:10px}
+.task-done{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.task-done strong{font-weight:400;text-decoration:line-through;color:var(--muted)}
+.task-footnote{margin-top:24px;font-size:12px}
+@media(max-width:380px){.task-fields{grid-template-columns:1fr}}
