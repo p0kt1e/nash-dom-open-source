@@ -2,8 +2,17 @@ import { useState, type FormEvent } from 'react';
 
 type Task = {id:number;title:string;done:number|boolean;assigned_to?:number|null;due_on?:string|null;important?:number|boolean;snoozed_until?:string|null};
 export type FamilyMember = {id:number;name:string};
+const taskFilters = [
+  {value:'all', label:'Все'},
+  {value:'mine', label:'Мои'},
+  {value:'shared', label:'Общие'},
+] as const;
+type TaskFilter = typeof taskFilters[number]['value'];
+
 type Props = {entries:Task[];members:FamilyMember[];act:(path:string,method:string,data?:unknown)=>Promise<void>};
 export default function TasksPage({entries,members,act}:Props){
+  const [filter,setFilter]=useState<TaskFilter>('all');
+  const currentUserId=window.Telegram?.WebApp?.initDataUnsafe?.user?.id;
   const [title,setTitle]=useState('');
   const [assigned,setAssigned]=useState('');
   const [due,setDue]=useState('');
@@ -16,8 +25,13 @@ export default function TasksPage({entries,members,act}:Props){
     await act('items/tasks','POST',{title:title.trim(),assigned_to:assigned?Number(assigned):null,due_on:due||null,important});
     setTitle('');setDue('');setImportant(false);
   }
-  const active=entries.filter(t=>!t.done).sort((a,b)=>Number(!!b.important)-Number(!!a.important) || (a.due_on||'9999').localeCompare(b.due_on||'9999'));
-  const completed=entries.filter(t=>!!t.done);
+  const visibleTasks = entries.filter(task => {
+    if (filter === 'mine') return currentUserId !== undefined && task.assigned_to === currentUserId;
+    if (filter === 'shared') return task.assigned_to == null;
+    return true;
+  });
+  const active=visibleTasks.filter(t=>!t.done).sort((a,b)=>Number(!!b.important)-Number(!!a.important) || (a.due_on||'9999').localeCompare(b.due_on||'9999'));
+  const completed=visibleTasks.filter(t=>!!t.done);
   function who(task:Task){return members.find(m=>m.id===task.assigned_to)?.name || 'Общее дело';}
   function beginEdit(task:Task){setEditId(task.id);setDraft({assigned_to:task.assigned_to?String(task.assigned_to):'',due_on:task.due_on||'',important:!!task.important});}
   return <section className="card task-page">
@@ -38,6 +52,16 @@ export default function TasksPage({entries,members,act}:Props){
         </form> : <button type="button" className="task-secondary" onClick={()=>{setRenameId(member.id);setRenameValue(member.name.startsWith('Участник ···')?'':member.name);}}>Изменить имя</button>}
       </div>)}
     </details>}
+    <div className="shopping-tabs task-filters" role="group" aria-label="Фильтр дел">
+      {taskFilters.map(({value,label})=><button
+        key={value}
+        type="button"
+        className={filter===value?'selected':''}
+        aria-pressed={filter===value}
+        onClick={()=>{setFilter(value);setEditId(null);}}
+      >{label}</button>)}
+    </div>
+    {filter==='mine'&&currentUserId===undefined&&<p className="muted">Открой приложение в Telegram, чтобы увидеть свои дела.</p>}
     <h3>В работе · {active.length}</h3>
     {!active.length&&<p className="muted">Пока нет активных дел</p>}
     {active.map(task=><div className="task-entry" key={task.id}>

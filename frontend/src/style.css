@@ -232,6 +232,7 @@ nav button.active { color:var(--accent); }
 .shopping-eyebrow { font-size:11px; text-transform:uppercase; letter-spacing:.12em; color:var(--muted); }
 .shopping-count { padding:7px 10px; background:#f2e9e7; border-radius:99px; color:#79505e; font-size:12px; white-space:nowrap; }
 .shopping-tabs { display:grid; grid-template-columns:1fr 1fr; gap:5px; margin-bottom:21px; padding:4px; border:1px solid var(--line); border-radius:12px; background:#f3eeeb; }
+.task-filters { grid-template-columns:repeat(3,1fr); }
 .shopping-tabs button { min-height:42px; border:0; color:var(--muted); background:transparent; font-weight:600; display:flex; justify-content:center; align-items:center; gap:8px; }
 .shopping-tabs button.selected { color:var(--ink); background:#fff; box-shadow:0 1px 3px #302b2b15; }
 .shopping-add { display:grid; grid-template-columns:minmax(0,1fr) minmax(100px,.65fr); gap:8px; align-items:stretch; }

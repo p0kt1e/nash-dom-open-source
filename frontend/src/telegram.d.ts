@@ -5,6 +5,7 @@ declare global {
     Telegram?: {
       WebApp?: {
         initData: string;
+        initDataUnsafe?: { user?: { id: number } };
       };
     };
   }
