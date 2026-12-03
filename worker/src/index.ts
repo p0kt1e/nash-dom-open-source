@@ -1,9 +1,13 @@
+import { sendPetHealthReminders } from './pet-health-reminders';
+import { sendTaskReminders, notifyTaskAssigned } from './task-reminders';
+import { notifyShoppingAdded } from './shopping-notifications';
 import { handleTelegramWebhook } from './telegram-webhook';
 import { authenticateTelegram } from './auth';
 
 export interface Env {
   DB: D1Database;
   TELEGRAM_BOT_TOKEN: string;
+  TELEGRAM_TEST_BOT_TOKEN?: string;
   TELEGRAM_ALLOWED_IDS: string;
   FRONTEND_ORIGIN?: string;
   CHATGPT_SHOPPING_TOKEN?: string;
@@ -62,7 +66,7 @@ const validIntegrationToken = async (provided: string, configured: string | unde
 
 // Minimal, independently authorized write-only bridge for a private ChatGPT integration.
 // Existing Telegram authentication remains required for every other application endpoint.
-const addShoppingFromIntegration = async (request: Request, env: Env): Promise<Response> => {
+const addShoppingFromIntegration = async (request: Request, env: Env, ctx: ExecutionContext): Promise<Response> => {
   const authorization = request.headers.get('Authorization') || '';
   const match = /^Bearer ([A-Za-z0-9_\-]{32,256})$/.exec(authorization);
   if (!match || !await validIntegrationToken(match[1], env.CHATGPT_SHOPPING_TOKEN)) {
@@ -82,13 +86,14 @@ const addShoppingFromIntegration = async (request: Request, env: Env): Promise<R
   const created: string[] = [], existing: string[] = [];
   // Only reuse unfinished matching shopping items; completed purchases are not reopened.
   for (const title of names) {
-    const result = await env.DB.prepare(`INSERT INTO items(kind,title,done)
-      SELECT 'shopping',?,0 WHERE NOT EXISTS
+    const result = await env.DB.prepare(`INSERT INTO items(kind,title,done,created_at)
+      SELECT 'shopping',?,0,CURRENT_TIMESTAMP WHERE NOT EXISTS
       (SELECT 1 FROM items WHERE kind='shopping' AND done=0 AND title=? COLLATE NOCASE)`)
       .bind(title, title).run();
     if (result.meta.changes) created.push(title);
     else existing.push(title);
   }
+  if (created.length) ctx.waitUntil(notifyShoppingAdded(env, created));
   return json({created,already_in_list:existing,total_requested:names.length});
 };
 
@@ -99,17 +104,49 @@ const monthOf = (v: string | null) => {
   return m;
 };
 
-async function route(req: Request, env: Env, path: string, url: URL): Promise<Response> {
+async function route(req: Request, env: Env, path: string, url: URL, ctx: ExecutionContext, userId: number): Promise<Response> {
   const db = env.DB, method = req.method;
   if (path === '/api/me' && method === 'GET') return json({ok: true});
+  if (path === '/api/items/shopping/history' && method === 'GET') {
+    return json(await rows(db, 'SELECT * FROM shopping_history ORDER BY id DESC LIMIT 500'));
+  }
+  if(path === '/api/family-members' && method === 'GET') {
+    const allowed=(env.TELEGRAM_ALLOWED_IDS || '').split(',').map(s=>s.trim()).filter(s=>/^\d+$/.test(s));
+    const members=await rows<{telegram_id:number;display_name:string}>(db,'SELECT telegram_id,display_name FROM family_members');
+    const names=new Map(members.map(m=>[String(m.telegram_id),m.display_name]));
+    return json(allowed.map(id=>({id:Number(id),name:names.get(id)||`Участник ···${id.slice(-4)}`})));
+  }
+  const familyMemberId = path.match(/^\/api\/family-members\/(\d+)$/);
+  if(familyMemberId && method==='PATCH') {
+    const id=idOf(familyMemberId[1]);
+    if(!(env.TELEGRAM_ALLOWED_IDS||'').split(',').map(x=>x.trim()).includes(String(id)))fail(404,'Участник не найден');
+    const b=await body(req);
+    if(Object.keys(b).length!==1 || !('name' in b))fail(400,'Ожидается имя');
+    const name=text(b.name,1,80,'name');
+    await db.prepare(`INSERT INTO family_members(telegram_id,display_name) VALUES(?,?)
+       ON CONFLICT(telegram_id) DO UPDATE SET display_name=excluded.display_name,updated_at=CURRENT_TIMESTAMP`).bind(id,name).run();
+    return json({ok:true});
+  }
   const itemKind = path.match(/^\/api\/items\/(tasks|shopping)$/);
   if (itemKind) {
     const kind = itemKind[1];
     if (method === 'GET') return json(await rows(db, 'SELECT * FROM items WHERE kind=? ORDER BY id DESC', kind));
     if (method === 'POST') {
       const b = await body(req), title = text(b.title,1,160,'title');
-      const r = await run(db, 'INSERT INTO items(kind,title) VALUES(?,?)',kind,title);
-      return json({id:r.meta.last_row_id,kind,title,done:0});
+      if (kind === 'shopping') {
+        const quantity = optionalText(b.quantity, 32, 'quantity').trim();
+        const r = await run(db, "INSERT INTO items(kind,title,quantity,created_at) VALUES(?,?,?,CURRENT_TIMESTAMP)", kind, title, quantity);
+        ctx.waitUntil(notifyShoppingAdded(env, [title], userId));
+        return json({id:r.meta.last_row_id,kind,title,quantity,done:0});
+      }
+      const assigned=b.assigned_to==null||b.assigned_to===''?null:integer(b.assigned_to,1,Number.MAX_SAFE_INTEGER,'assigned_to');
+      const allowed=(env.TELEGRAM_ALLOWED_IDS||'').split(',').map(x=>x.trim());
+      if(assigned!==null&&!allowed.includes(String(assigned)))fail(400,'Исполнитель не состоит в семье');
+      const due=b.due_on==null||b.due_on===''?null:isoDate(b.due_on);
+      const important=b.important===true?1:b.important===false||b.important==null?0:fail(400,'Некорректное поле: important');
+      const r = await run(db,'INSERT INTO items(kind,title,assigned_to,due_on,important) VALUES(?,?,?,?,?)',kind,title,assigned,due,important);
+      if(assigned!==null && assigned!==userId) ctx.waitUntil(notifyTaskAssigned(env,assigned,title,Number(r.meta.last_row_id)));
+      return json({id:r.meta.last_row_id,kind,title,assigned_to:assigned,due_on:due,important,done:0});
     }
   }
   const itemId = path.match(/^\/api\/items\/(\d+)$/);
@@ -117,12 +154,49 @@ async function route(req: Request, env: Env, path: string, url: URL): Promise<Re
     const id = idOf(itemId[1]);
     if (method === 'PATCH') {
       const b = await body(req);
-      if (typeof b.done !== 'boolean') fail(400,'Некорректное поле: done');
-      const r = await run(db,'UPDATE items SET done=? WHERE id=?',b.done ? 1:0,id);
-      if (!r.meta.changes) fail(404,'Не найдено');
+      const current = await first<{id:number;kind:string;done:number;title:string;assigned_to:number|null}>(db,'SELECT id,kind,done,title,assigned_to FROM items WHERE id=?',id);
+      if(!current)fail(404,'Не найдено');
+      if(current.kind==='tasks') {
+        const allowedFields=['done','assigned_to','due_on','important','snoozed_until'];
+        if(!Object.keys(b).length||Object.keys(b).some(k=>!allowedFields.includes(k)))fail(400,'Некорректные поля задачи');
+        if('done' in b && typeof b.done!=='boolean')fail(400,'Некорректное поле: done');
+        const assigned='assigned_to' in b?(b.assigned_to==null||b.assigned_to===''?null:integer(b.assigned_to,1,Number.MAX_SAFE_INTEGER,'assigned_to')):undefined;
+        if(assigned!==undefined&&assigned!==null&&!(env.TELEGRAM_ALLOWED_IDS||'').split(',').map(x=>x.trim()).includes(String(assigned)))fail(400,'Исполнитель не состоит в семье');
+        const due='due_on' in b?(b.due_on==null||b.due_on===''?null:isoDate(b.due_on)):undefined;
+        const snooze='snoozed_until' in b?(b.snoozed_until==null||b.snoozed_until===''?null:isoDate(b.snoozed_until)):undefined;
+        if('important' in b&&typeof b.important!=='boolean')fail(400,'Некорректное поле: important');
+        await run(db,`UPDATE items SET
+          done=COALESCE(?,done),
+          assigned_to=CASE WHEN ?=1 THEN ? ELSE assigned_to END,
+          due_on=CASE WHEN ?=1 THEN ? ELSE due_on END,
+          important=COALESCE(?,important),
+          snoozed_until=CASE WHEN ?=1 THEN ? ELSE snoozed_until END WHERE id=?`,
+          'done' in b?(b.done?1:0):null,
+          'assigned_to' in b?1:0,assigned??null,
+          'due_on' in b?1:0,due??null,
+          'important' in b?(b.important?1:0):null,
+          'snoozed_until' in b?1:0,snooze??null,id);
+        if(assigned!==undefined && assigned!==null && assigned!==current.assigned_to && assigned!==userId && !current.done)
+          ctx.waitUntil(notifyTaskAssigned(env,assigned,current.title,id));
+        return json({ok:true});
+      }
+      if(typeof b.done!=='boolean')fail(400,'Некорректное поле: done');
+      if(current.done===(b.done?1:0))return json({ok:true,unchanged:true});
+      if (current.kind === 'shopping') {
+        const next = b.done ? 1 : 0;
+        const action = b.done ? 'purchased' : 'restored';
+        await db.batch([
+          db.prepare(`UPDATE items SET done=?, completed_at=CASE WHEN ?=1 THEN CURRENT_TIMESTAMP ELSE NULL END
+            WHERE id=? AND kind='shopping' AND done<>?`).bind(next,next,id,next),
+          db.prepare(`INSERT INTO shopping_history(item_id,title,quantity,action)
+            SELECT id,title,quantity,? FROM items WHERE id=? AND kind='shopping' AND done=? AND changes()>0`).bind(action,id,next),
+        ]);
+        return json({ok:true});
+      }
+      await run(db,'UPDATE items SET done=? WHERE id=?',b.done ? 1:0,id);
       return json({ok:true});
     }
-    if (method === 'DELETE') { await run(db,'DELETE FROM items WHERE id=?',id); return json({ok:true}); }
+    if (method === 'DELETE') { await db.batch([db.prepare('DELETE FROM task_reminders WHERE task_id=?').bind(id),db.prepare('DELETE FROM items WHERE id=?').bind(id)]); return json({ok:true}); }
   }
   if (path === '/api/inventory') {
     if (method === 'GET') {
@@ -195,6 +269,28 @@ async function route(req: Request, env: Env, path: string, url: URL): Promise<Re
     ]);
     return json({month,spending,budgets,consumption,total:Math.round(spending.reduce((s,x)=>s+x.total,0)*100)/100});
   }
+  if (path === '/api/pet-health') {
+    if (method === 'GET') return json(await rows(db,
+      `SELECT id, pet_id, kind, last_done_on, next_due_on
+       FROM pet_health ORDER BY pet_id, kind`));
+    if (method === 'PUT') {
+      const b = await body(req);
+      const petId = integer(b.pet_id, 1, Number.MAX_SAFE_INTEGER, 'pet_id');
+      const kind = oneOf(b.kind, ['vaccination','deworming','parasites'], 'kind');
+      const lastDone = isoDate(b.last_done_on);
+      const nextDue = b.next_due_on == null || b.next_due_on === '' ? null : isoDate(b.next_due_on);
+      if (nextDue && nextDue < lastDone) fail(400, 'Следующая дата должна быть не раньше последней процедуры');
+      if (lastDone > today()) fail(400, 'Дата последней процедуры не может быть в будущем');
+      await exists(db, 'pets', petId);
+      await run(db, `INSERT INTO pet_health(pet_id,kind,last_done_on,next_due_on)
+        VALUES(?,?,?,?)
+        ON CONFLICT(pet_id,kind) DO UPDATE SET
+        last_done_on=excluded.last_done_on,next_due_on=excluded.next_due_on,
+        updated_at=CURRENT_TIMESTAMP`,
+        petId, kind, lastDone, nextDue);
+      return json({ok:true});
+    }
+  }
   if (path === '/api/pets' && method === 'GET') return json(await rows(db,'SELECT * FROM pets ORDER BY id'));
   const petId=path.match(/^\/api\/pets\/(\d+)$/);
   if (petId && method === 'PATCH') {
@@ -239,11 +335,15 @@ async function route(req: Request, env: Env, path: string, url: URL): Promise<Re
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(sendPetHealthReminders(env));
+    ctx.waitUntil(sendTaskReminders(env));
+  },
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url=new URL(request.url), path=url.pathname;
     const origin=request.headers.get('origin');
     const allowedOrigin=env.FRONTEND_ORIGIN || '';
-    const cors=origin && allowedOrigin && origin === allowedOrigin ? {'Access-Control-Allow-Origin':origin,'Vary':'Origin','Access-Control-Allow-Headers':'Content-Type, X-Telegram-Init-Data','Access-Control-Allow-Methods':'GET,POST,PUT,PATCH,DELETE,OPTIONS'} : {};
+    const cors=origin && (origin === allowedOrigin || origin === 'https://feature-v2-shopping.nash-dom-b3l.pages.dev') ? {'Access-Control-Allow-Origin':origin,'Vary':'Origin','Access-Control-Allow-Headers':'Content-Type, X-Telegram-Init-Data','Access-Control-Allow-Methods':'GET,POST,PUT,PATCH,DELETE,OPTIONS'} : {};
     if (request.method==='OPTIONS') return new Response(null,{status:204,headers:cors});
     try {
       if (path==='/api/health' && request.method==='GET') {
@@ -253,7 +353,7 @@ export default {
       if (path === '/api/telegram/webhook') return handleTelegramWebhook(request, env);
       if (path === '/api/integrations/shopping') {
         if (request.method !== 'POST') return json({error:'Method not allowed'}, 405);
-        const result = await addShoppingFromIntegration(request, env);
+        const result = await addShoppingFromIntegration(request, env, ctx);
         return new Response(result.body, {status:result.status, headers:{'Cache-Control':'no-store'}});
       }
       if (!path.startsWith('/api/')) return json({error:'Not found'},404);
@@ -265,7 +365,11 @@ export default {
         headers.set('Cache-Control','no-store');
         return new Response(r.body,{status:401,headers});
       }
-      const result=path==='/api/me' && request.method==='GET' ? json({id:user.id,first_name:user.first_name || '',username:user.username || ''}) : await route(request,env,path,url);
+      if (path==='/api/family-members' && request.method==='GET') {
+        await env.DB.prepare(`INSERT OR IGNORE INTO family_members(telegram_id,display_name) VALUES(?,?)`)
+          .bind(user.id,(user.first_name||user.username||'Участник').slice(0,80)).run();
+      }
+      const result=path==='/api/me' && request.method==='GET' ? json({id:user.id,first_name:user.first_name || '',username:user.username || ''}) : await route(request,env,path,url,ctx,user.id);
       const headers=new Headers(result.headers);
       Object.entries(cors).forEach(([k,v])=>headers.set(k,v));
       headers.set('Cache-Control','no-store');

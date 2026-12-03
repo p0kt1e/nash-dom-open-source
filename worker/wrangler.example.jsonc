@@ -3,6 +3,7 @@
   "name": "nash-dom-api",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-17",
+  "triggers": { "crons": ["0 6 * * *"] },
   "d1_databases": [
     {
       "binding": "DB",
